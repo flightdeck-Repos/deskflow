@@ -222,7 +222,7 @@ export function createBookingRouter(bookingService: BookingService = new Booking
 
   /**
    * GET /api/v1/bookings/my or /api/bookings/my-bookings
-   * Lists reservations belonging to the authenticated user.
+   * Lists reservations belonging to the authenticated user with limit and offset paging.
    */
   router.get('/my', async (req: Request, res: Response) => {
     try {
@@ -232,7 +232,12 @@ export function createBookingRouter(bookingService: BookingService = new Booking
       }
 
       const statusFilter = typeof req.query.status === 'string' ? req.query.status : undefined;
-      const bookings = await bookingService.getMyBookings(req.user.id, statusFilter);
+      const rawLimit = Number(req.query.limit);
+      const rawOffset = Number(req.query.offset);
+      const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50;
+      const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
+      const bookings = await (bookingService as any).getMyBookings(req.user.id, statusFilter, { limit, offset });
       res.status(200).json(bookings);
     } catch {
       res.status(500).json({ error: 'Internal Server Error' });
@@ -247,7 +252,12 @@ export function createBookingRouter(bookingService: BookingService = new Booking
       }
 
       const statusFilter = typeof req.query.status === 'string' ? req.query.status : undefined;
-      const bookings = await bookingService.getMyBookings(req.user.id, statusFilter);
+      const rawLimit = Number(req.query.limit);
+      const rawOffset = Number(req.query.offset);
+      const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50;
+      const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
+      const bookings = await (bookingService as any).getMyBookings(req.user.id, statusFilter, { limit, offset });
       res.status(200).json({
         total: bookings.length,
         bookings
@@ -259,7 +269,7 @@ export function createBookingRouter(bookingService: BookingService = new Booking
 
   /**
    * GET /api/v1/bookings
-   * Workplace managers only: List all bookings across floors with filtering.
+   * Workplace managers only: List all bookings across floors with filtering and paging.
    */
   router.get('/', async (req: Request, res: Response) => {
     try {
@@ -276,8 +286,12 @@ export function createBookingRouter(bookingService: BookingService = new Booking
       const floorId = typeof req.query.floor_id === 'string' ? req.query.floor_id : undefined;
       const date = typeof req.query.date === 'string' ? req.query.date : undefined;
       const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+      const rawLimit = Number(req.query.limit);
+      const rawOffset = Number(req.query.offset);
+      const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50;
+      const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
 
-      const bookings = await bookingService.getAllBookings({ floorId, date, status });
+      const bookings = await (bookingService as any).getAllBookings({ floorId, date, status, limit, offset });
       res.status(200).json(bookings);
     } catch {
       res.status(500).json({ error: 'Internal Server Error' });
@@ -298,11 +312,10 @@ export function createBookingRouter(bookingService: BookingService = new Booking
       const bookingId = req.params.id;
       const cancellationReason = req.body?.cancellation_reason;
 
-      // Check if bookingService has cancelBooking implementation, otherwise use cancelSingleBooking
       const db = (bookingService as any).db || prisma;
       let result;
-      if (typeof bookingService.cancelBooking === 'function') {
-        result = await bookingService.cancelBooking({
+      if (typeof (bookingService as any).cancelBooking === 'function') {
+        result = await (bookingService as any).cancelBooking({
           bookingId,
           userId: req.user.id,
           userRole: req.user.role,

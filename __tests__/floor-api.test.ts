@@ -1,6 +1,20 @@
 import request from 'supertest';
+import crypto from 'crypto';
 import { createApp } from '../src/app';
 import { FloorService, UserDirectory } from '../src/services/floor-service';
+
+const TEST_SECRET = 'test_deskflow_jwt_secret_key_32bytes_long!';
+
+function createTestSignedJwt(payload: Record<string, any>): string {
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const headerB64 = Buffer.from(JSON.stringify(header)).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', TEST_SECRET)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest('base64url');
+  return `${headerB64}.${payloadB64}.${signature}`;
+}
 
 describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
   const floorId = 'a0000000-0000-0000-0000-000000000001';
@@ -31,7 +45,18 @@ describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
   const floorService = new FloorService(mockPrisma, mockUserDirectory);
   const app = createApp(floorService);
 
-  const validToken = 'valid_token';
+  let employeeToken: string;
+
+  beforeAll(() => {
+    process.env.JWT_SECRET = TEST_SECRET;
+    employeeToken = createTestSignedJwt({
+      sub: 'usr_emp_1',
+      name: 'Test Employee',
+      email: 'employee@example.com',
+      role: 'employee',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    });
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -71,7 +96,7 @@ describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
 
     const res = await request(app)
       .get(`/api/v1/floors/${floorId}/availability?date=2026-04-10&start_time=09:00&end_time=17:00`)
-      .set('Authorization', `Bearer ${validToken}`);
+      .set('Authorization', `Bearer ${employeeToken}`);
 
     expect(res.status).toBe(200);
     expect(res.body.floor_id).toBe(floorId);
@@ -97,6 +122,7 @@ describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
     expect(responseString).not.toContain('usr_colleague_99');
 
     const availableDesk = res.body.spaces.find((s: any) => s.resource_id === freeDeskId);
+    expect(availableDesk).toBeDefined();
     expect(availableDesk.status).toBe('available');
     expect(availableDesk.booker_display_name).toBeNull();
   });
@@ -140,7 +166,7 @@ describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
 
     const res = await request(app)
       .get('/api/v1/floors')
-      .set('Authorization', `Bearer ${validToken}`);
+      .set('Authorization', `Bearer ${employeeToken}`);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual([
@@ -172,7 +198,7 @@ describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
 
     const res = await request(app)
       .get(`/api/v1/floors/${floorId}/layout`)
-      .set('Authorization', `Bearer ${validToken}`);
+      .set('Authorization', `Bearer ${employeeToken}`);
 
     expect(res.status).toBe(200);
     expect(res.body.floor_id).toBe(floorId);
@@ -201,7 +227,7 @@ describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
   test('GET /api/v1/floors/:id/availability returns 400 when missing date/time parameters', async () => {
     const res = await request(app)
       .get(`/api/v1/floors/${floorId}/availability`)
-      .set('Authorization', `Bearer ${validToken}`);
+      .set('Authorization', `Bearer ${employeeToken}`);
 
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('Missing or invalid date/time format');
@@ -212,7 +238,7 @@ describe('Floor Layout & Availability API Endpoints with PII Masking', () => {
 
     const res = await request(app)
       .get(`/api/v1/floors/${floorId}/layout`)
-      .set('Authorization', `Bearer ${validToken}`);
+      .set('Authorization', `Bearer ${employeeToken}`);
 
     expect(res.status).toBe(404);
   });

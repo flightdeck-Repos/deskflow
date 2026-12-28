@@ -19,6 +19,7 @@ export interface FloorPlanPageProps {
   initialFloorId?: string;
   initialDesks?: DeskData[];
   initialRooms?: RoomData[];
+  authToken?: string | null;
   onApiBooking?: (booking: {
     resourceId: string;
     resourceType: 'desk' | 'room';
@@ -34,6 +35,7 @@ export default function FloorPlanPage({
   initialFloorId,
   initialDesks,
   initialRooms,
+  authToken,
   onApiBooking
 }: FloorPlanPageProps) {
   const [floors, setFloors] = useState<FloorOption[]>(initialFloors);
@@ -50,7 +52,14 @@ export default function FloorPlanPage({
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Selected space for modal or mobile bottom sheet
+  const getEffectiveToken = useCallback(() => {
+    if (authToken !== undefined) return authToken || '';
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('token') || '';
+    }
+    return '';
+  }, [authToken]);
+
   const [selectedSpace, setSelectedSpace] = useState<
     | {
         id: string;
@@ -66,14 +75,14 @@ export default function FloorPlanPage({
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [isBottomSheetOpen, setIsBottomSheetOpen] = useState<boolean>(false);
 
-  // Fetch floors on mount if not provided via props
   useEffect(() => {
     if (initialFloors.length > 0) return;
 
     const fetchFloors = async () => {
       try {
         setLoading(true);
-        const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'valid_token' : 'valid_token';
+        const token = getEffectiveToken();
+        if (!token) return;
         const res = await fetch('/api/v1/floors', {
           headers: { Authorization: `Bearer ${token}` }
         });
@@ -91,26 +100,24 @@ export default function FloorPlanPage({
     };
 
     fetchFloors();
-  }, [initialFloors, selectedFloorId]);
+  }, [initialFloors, selectedFloorId, getEffectiveToken]);
 
-  // Load layout and real-time availability whenever floor, date, or time range changes
   const loadFloorData = useCallback(async () => {
     if (!selectedFloorId) return;
-    if (initialDesks && initialDesks.length > 0) return; // Keep mocked data for unit tests
+    if (initialDesks && initialDesks.length > 0) return;
 
     try {
       setLoading(true);
       setErrorMessage(null);
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'valid_token' : 'valid_token';
+      const token = getEffectiveToken();
+      if (!token) return;
 
-      // 1. Fetch layout coordinates
       const layoutRes = await fetch(`/api/v1/floors/${selectedFloorId}/layout`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (!layoutRes.ok) throw new Error('Failed to load floor layout vector geometries');
       const layoutData = await layoutRes.json();
 
-      // 2. Fetch real-time availability
       const availRes = await fetch(
         `/api/v1/floors/${selectedFloorId}/availability?date=${date}&start_time=${startTime}&end_time=${endTime}`,
         {
@@ -128,7 +135,6 @@ export default function FloorPlanPage({
         });
       }
 
-      // Map desk geometries with availability status
       const mappedDesks: DeskData[] = (layoutData.desks || []).map((d: any) => {
         const info = availMap.get(d.id);
         return {
@@ -143,7 +149,6 @@ export default function FloorPlanPage({
         };
       });
 
-      // Map room geometries with availability status
       const mappedRooms: RoomData[] = (layoutData.rooms || []).map((r: any) => {
         const info = availMap.get(r.id);
         return {
@@ -166,13 +171,12 @@ export default function FloorPlanPage({
     } finally {
       setLoading(false);
     }
-  }, [selectedFloorId, date, startTime, endTime, initialDesks]);
+  }, [selectedFloorId, date, startTime, endTime, initialDesks, getEffectiveToken]);
 
   useEffect(() => {
     loadFloorData();
   }, [loadFloorData]);
 
-  // Desk click selection
   const handleDeskClick = (desk: DeskData) => {
     setSelectedSpace({
       id: desk.id,
@@ -182,7 +186,6 @@ export default function FloorPlanPage({
       bookerDisplayName: desk.bookerDisplayName
     });
 
-    // On mobile viewports, open bottom sheet; otherwise directly open booking modal if available
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     if (isMobile) {
       setIsBottomSheetOpen(true);
@@ -193,7 +196,6 @@ export default function FloorPlanPage({
     }
   };
 
-  // Room click selection
   const handleRoomClick = (room: RoomData) => {
     setSelectedSpace({
       id: room.id,
@@ -214,7 +216,6 @@ export default function FloorPlanPage({
     }
   };
 
-  // Reservation confirmation handler
   const handleConfirmReservation = async (details: {
     resourceId: string;
     resourceType: 'desk' | 'room';
@@ -226,7 +227,7 @@ export default function FloorPlanPage({
     if (onApiBooking) {
       await onApiBooking(details);
     } else {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'valid_token' : 'valid_token';
+      const token = getEffectiveToken();
       const res = await fetch('/api/v1/bookings', {
         method: 'POST',
         headers: {
@@ -249,7 +250,6 @@ export default function FloorPlanPage({
       }
     }
 
-    // Reservation confirmed: turn marker red (booked) immediately in UI state
     if (details.resourceType === 'desk') {
       setDesks((prev) =>
         prev.map((d) => (d.id === details.resourceId ? { ...d, status: 'booked' } : d))
@@ -268,7 +268,6 @@ export default function FloorPlanPage({
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header and Controls Bar */}
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
           <div>
             <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-white">
@@ -279,7 +278,6 @@ export default function FloorPlanPage({
             </p>
           </div>
 
-          {/* Floor Selector Dropdown */}
           <div className="flex items-center gap-3">
             <label htmlFor="floor-select" className="text-sm font-semibold text-slate-300">
               Floor:
@@ -300,7 +298,6 @@ export default function FloorPlanPage({
           </div>
         </header>
 
-        {/* Date and Time Filter Bar */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4">
             <div>
@@ -345,7 +342,6 @@ export default function FloorPlanPage({
             </div>
           </div>
 
-          {/* Status Indicator Legend */}
           <div className="flex items-center gap-4 text-xs font-medium text-slate-300">
             <span className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-emerald-500 inline-block" /> Available
@@ -359,7 +355,6 @@ export default function FloorPlanPage({
           </div>
         </div>
 
-        {/* Error Alert Banner */}
         {errorMessage && (
           <div
             role="alert"
@@ -377,7 +372,6 @@ export default function FloorPlanPage({
           </div>
         )}
 
-        {/* Main Content: Canvas or Empty State */}
         {loading ? (
           <div
             data-testid="loading-skeleton"
@@ -415,7 +409,6 @@ export default function FloorPlanPage({
               />
             </div>
 
-            {/* Desktop Flyout Inspection Panel */}
             <div className="hidden lg:block bg-slate-900 border border-slate-800 rounded-xl p-5 h-[650px] overflow-y-auto">
               <h2 className="text-lg font-bold text-white border-b border-slate-800 pb-3 mb-4">
                 Space Inspector
@@ -496,7 +489,6 @@ export default function FloorPlanPage({
           </div>
         )}
 
-        {/* Reservation Confirmation Modal */}
         {selectedSpace && (
           <BookingModal
             isOpen={isModalOpen}
@@ -512,7 +504,6 @@ export default function FloorPlanPage({
           />
         )}
 
-        {/* Mobile Swipeable Bottom Sheet */}
         {selectedSpace && (
           <BottomSheet
             isOpen={isBottomSheetOpen}

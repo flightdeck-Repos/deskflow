@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+
 export interface MiddlewareRequestLike {
   url: string;
   cookies?: {
@@ -15,17 +17,66 @@ export interface MiddlewareResponseLike {
 }
 
 /**
- * Validates whether a token string is present and valid.
+ * Returns JWT signing secret from environment without fallback.
+ */
+function getMiddlewareJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is missing');
+  }
+  return secret;
+}
+
+/**
+ * Safely converts Base64 / Base64URL string to Buffer.
+ */
+function base64UrlToBuffer(str: string): Buffer {
+  let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
+  while (base64.length % 4 !== 0) {
+    base64 += '=';
+  }
+  return Buffer.from(base64, 'base64');
+}
+
+/**
+ * Cryptographically verifies JWT signature.
+ * Refuses unsigned tokens and invalid signatures.
  */
 export function isValidSessionToken(token?: string | null): boolean {
   if (!token) return false;
   const trimmed = token.trim();
-  if (trimmed === 'valid_token' || trimmed === 'manager_token') return true;
-  if (trimmed.startsWith('ey')) {
-    const parts = trimmed.split('.');
-    return parts.length >= 2;
+  const parts = trimmed.split('.');
+  if (parts.length !== 3) return false;
+
+  try {
+    const secret = getMiddlewareJwtSecret();
+    const [headerB64, payloadB64, signatureB64] = parts;
+    if (!headerB64 || !payloadB64 || !signatureB64) return false;
+
+    const header = JSON.parse(base64UrlToBuffer(headerB64).toString('utf8'));
+    if (header.alg !== 'HS256') return false;
+
+    const dataToSign = `${headerB64}.${payloadB64}`;
+    const expectedSig = crypto.createHmac('sha256', secret).update(dataToSign).digest();
+    const actualSig = base64UrlToBuffer(signatureB64);
+
+    if (
+      actualSig.length !== expectedSig.length ||
+      !crypto.timingSafeEqual(actualSig, expectedSig)
+    ) {
+      return false;
+    }
+
+    const payload = JSON.parse(base64UrlToBuffer(payloadB64).toString('utf8'));
+    if (payload.exp && typeof payload.exp === 'number') {
+      const now = Math.floor(Date.now() / 1000);
+      if (payload.exp < now) return false;
+    }
+
+    return true;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 /**
