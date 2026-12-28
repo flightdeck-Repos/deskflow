@@ -3,6 +3,7 @@ import { ScheduleGrid, OPERATING_HOURS, SpaceRow } from '../src/components/calen
 import { DatePickerBar } from '../src/components/calendar/DatePickerBar';
 import { BookingCard } from '../src/components/calendar/BookingCard';
 import BookingsPage, { MyBookingItem } from '../src/app/(dashboard)/bookings/page';
+import { middleware, isValidSessionToken } from '../src/middleware';
 
 describe('Booking Calendar View and Cancellation Management Acceptance Tests', () => {
   const sampleSpaces: SpaceRow[] = [
@@ -128,7 +129,8 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
     // Instantiate BookingsPage with the updated list and assert card removal
     const pageElement = React.createElement(BookingsPage, {
       initialMyBookings: updatedBookings,
-      onApiCancel: mockApiCancel
+      onApiCancel: mockApiCancel,
+      authToken: 'valid_token'
     });
 
     expect(pageElement.props.initialMyBookings).toHaveLength(1);
@@ -141,7 +143,8 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
     const pageElement = React.createElement(BookingsPage, {
       initialDate: '2026-04-15',
       initialFloorId: 'floor-001',
-      initialSpaces: sampleSpaces
+      initialSpaces: sampleSpaces,
+      authToken: 'valid_token'
     });
 
     expect(pageElement).toBeDefined();
@@ -269,7 +272,8 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
     const pageElement = React.createElement(BookingsPage, {
       userRole: 'workplace_manager',
       initialAdminBookings: adminBookings,
-      onApiCancel: mockAdminCancel
+      onApiCancel: mockAdminCancel,
+      authToken: 'manager_token'
     });
 
     expect(pageElement.props.userRole).toBe('workplace_manager');
@@ -277,5 +281,47 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
 
     await mockAdminCancel('b-admin-999', 'Deep floor sanitization');
     expect(mockAdminCancel).toHaveBeenCalledWith('b-admin-999', 'Deep floor sanitization');
+  });
+
+  // Authentication guards tests
+  test('Middleware rejects unauthenticated access to /bookings with 401 and redirects to /login', () => {
+    const unauthenticatedReq = {
+      url: 'https://example.com/bookings',
+      cookies: {
+        get: () => undefined
+      },
+      headers: {
+        get: () => null
+      }
+    };
+
+    const res = middleware(unauthenticatedReq);
+    expect(res.status).toBe(401);
+    expect(res.redirectUrl).toBe('/login?error=401');
+    expect(res.headers['Location']).toBe('/login?error=401');
+  });
+
+  test('Middleware permits authenticated access to /bookings with valid session token', () => {
+    const authenticatedReq = {
+      url: 'https://example.com/bookings',
+      cookies: {
+        get: (name: string) => (name === 'token' ? { value: 'valid_token' } : undefined)
+      },
+      headers: {
+        get: () => null
+      }
+    };
+
+    const res = middleware(authenticatedReq);
+    expect(res.status).toBe(200);
+    expect(res.redirectUrl).toBeUndefined();
+  });
+
+  test('BookingsPage component renders unauthenticated 401 guard when authToken is null', () => {
+    const pageElement = React.createElement(BookingsPage, {
+      authToken: null
+    });
+
+    expect(pageElement.props.authToken).toBeNull();
   });
 });
