@@ -119,6 +119,7 @@ model Booking {
   series              RecurringSeries?   @relation(fields: [series_id], references: [id], onDelete: SetNull)
   audit_logs          BookingAuditLog[]
 
+  @@index([resource_id, booking_date, start_time, end_time], name: "idx_bookings_conflict_window")
   @@index([resource_id, booking_date, status], name: "idx_bookings_resource_date")
   @@index([user_id, booking_date], name: "idx_bookings_user_date")
   @@index([floor_id], name: "idx_bookings_floor_id")
