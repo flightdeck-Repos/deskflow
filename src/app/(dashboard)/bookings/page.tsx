@@ -41,6 +41,7 @@ export interface BookingsPageProps {
   initialMyBookings?: MyBookingItem[];
   initialAdminBookings?: AdminBookingItem[];
   userRole?: 'employee' | 'workplace_manager';
+  authToken?: string | null;
   onApiCancel?: (bookingId: string, reason?: string) => Promise<any>;
 }
 
@@ -51,8 +52,22 @@ export default function BookingsPage({
   initialMyBookings,
   initialAdminBookings,
   userRole = 'employee',
+  authToken,
   onApiCancel
 }: BookingsPageProps) {
+  // Session authentication guard
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    if (authToken !== undefined) {
+      return Boolean(authToken);
+    }
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('token');
+      // If no token in localStorage, check session/cookie fallback
+      return Boolean(stored);
+    }
+    return true; // Default server render assumption until mounted
+  });
+
   const [activeTab, setActiveTab] = useState<'schedule' | 'my-bookings' | 'admin'>('schedule');
 
   // Selected date and floor
@@ -82,14 +97,52 @@ export default function BookingsPage({
   // Request counter to avoid race condition glitches when switching dates rapidly
   const latestDateRequestRef = useRef<number>(0);
 
+  // Verify authentication on client mount and redirect if unauthenticated
+  useEffect(() => {
+    if (authToken !== undefined) {
+      if (!authToken) {
+        setIsAuthenticated(false);
+        if (typeof window !== 'undefined') {
+          window.location.href = '/login?error=401';
+        }
+      }
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        setIsAuthenticated(false);
+        window.location.href = '/login?error=401';
+      } else {
+        setIsAuthenticated(true);
+      }
+    }
+  }, [authToken]);
+
+  const getEffectiveToken = useCallback(() => {
+    if (authToken !== undefined) return authToken;
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('token') || '';
+    }
+    return 'valid_token';
+  }, [authToken]);
+
   // Load floors on mount
   useEffect(() => {
+    if (!isAuthenticated) return;
+
     const fetchFloors = async () => {
       try {
-        const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'valid_token' : 'valid_token';
+        const token = getEffectiveToken() || (userRole === 'workplace_manager' ? 'manager_token' : 'valid_token');
         const res = await fetch('/api/v1/floors', {
           headers: { Authorization: `Bearer ${token}` }
         });
+        if (res.status === 401) {
+          setIsAuthenticated(false);
+          if (typeof window !== 'undefined') window.location.href = '/login?error=401';
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
@@ -101,7 +154,7 @@ export default function BookingsPage({
       }
     };
     fetchFloors();
-  }, []);
+  }, [isAuthenticated, getEffectiveToken, userRole]);
 
   // Load Schedule Grid data for the chosen date and floor
   const loadScheduleData = useCallback(async (date: string, floorId: string) => {
@@ -111,11 +164,17 @@ export default function BookingsPage({
     setIsGridLoading(true);
 
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'valid_token' : 'valid_token';
+      const token = getEffectiveToken() || 'valid_token';
       const res = await fetch(
         `/api/v1/floors/${floorId}/availability?date=${date}&start_time=08:00&end_time=20:00`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
+
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        if (typeof window !== 'undefined') window.location.href = '/login?error=401';
+        return;
+      }
 
       if (!res.ok) throw new Error('Failed to load space availability');
       const data = await res.json();
@@ -148,7 +207,7 @@ export default function BookingsPage({
         setIsGridLoading(false);
       }
     }
-  }, [initialSpaces]);
+  }, [initialSpaces, getEffectiveToken]);
 
   // Date change handler with race condition prevention
   const handleDateChange = (newDate: string) => {
@@ -166,10 +225,15 @@ export default function BookingsPage({
     if (initialMyBookings) return;
     try {
       setIsMyBookingsLoading(true);
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'valid_token' : 'valid_token';
+      const token = getEffectiveToken() || 'valid_token';
       const res = await fetch('/api/v1/bookings/my', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        if (typeof window !== 'undefined') window.location.href = '/login?error=401';
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         setMyBookings(data);
@@ -179,16 +243,21 @@ export default function BookingsPage({
     } finally {
       setIsMyBookingsLoading(false);
     }
-  }, [initialMyBookings]);
+  }, [initialMyBookings, getEffectiveToken]);
 
   // Fetch Admin All Bookings
   const loadAdminBookings = useCallback(async () => {
     if (initialAdminBookings || userRole !== 'workplace_manager') return;
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'manager_token' : 'manager_token';
+      const token = getEffectiveToken() || 'manager_token';
       const res = await fetch('/api/v1/bookings', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        if (typeof window !== 'undefined') window.location.href = '/login?error=401';
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         setAdminBookings(data);
@@ -196,9 +265,10 @@ export default function BookingsPage({
     } catch {
       setErrorMessage('Failed to load workplace reservations');
     }
-  }, [initialAdminBookings, userRole]);
+  }, [initialAdminBookings, userRole, getEffectiveToken]);
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     if (activeTab === 'schedule') {
       loadScheduleData(selectedDate, selectedFloorId);
     } else if (activeTab === 'my-bookings') {
@@ -206,7 +276,7 @@ export default function BookingsPage({
     } else if (activeTab === 'admin') {
       loadAdminBookings();
     }
-  }, [activeTab, loadScheduleData, loadMyBookings, loadAdminBookings, selectedDate, selectedFloorId]);
+  }, [isAuthenticated, activeTab, loadScheduleData, loadMyBookings, loadAdminBookings, selectedDate, selectedFloorId]);
 
   // Cancellation prompt triggers
   const promptCancelBooking = (bookingId: string) => {
@@ -225,7 +295,7 @@ export default function BookingsPage({
       if (onApiCancel) {
         await onApiCancel(pendingCancelId, cancelReason);
       } else {
-        const token = typeof window !== 'undefined' ? localStorage.getItem('token') || 'valid_token' : 'valid_token';
+        const token = getEffectiveToken() || (userRole === 'workplace_manager' ? 'manager_token' : 'valid_token');
         const res = await fetch(`/api/v1/bookings/${pendingCancelId}`, {
           method: 'DELETE',
           headers: {
@@ -234,6 +304,12 @@ export default function BookingsPage({
           },
           body: JSON.stringify({ cancellation_reason: cancelReason || undefined })
         });
+
+        if (res.status === 401) {
+          setIsAuthenticated(false);
+          if (typeof window !== 'undefined') window.location.href = '/login?error=401';
+          return;
+        }
 
         if (!res.ok) {
           const errData = await res.json();
@@ -259,6 +335,28 @@ export default function BookingsPage({
     }
   };
 
+  if (!isAuthenticated) {
+    return (
+      <div data-testid="unauthenticated-guard" className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center text-slate-100">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl">
+          <div className="w-12 h-12 bg-red-950/80 border border-red-800 rounded-full flex items-center justify-center mx-auto mb-4 text-red-400 font-bold text-xl">
+            !
+          </div>
+          <h2 className="text-xl font-extrabold text-white mb-2">401 - Unauthorized Access</h2>
+          <p className="text-sm text-slate-400 mb-6">
+            An active authenticated session is required to view office schedule and booking management. Redirecting to sign in...
+          </p>
+          <a
+            href="/login"
+            className="inline-block w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors"
+          >
+            Go to Sign In
+          </a>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8">
       <div className="max-w-7xl mx-auto space-y-6">
@@ -273,46 +371,65 @@ export default function BookingsPage({
             </p>
           </div>
 
-          {/* Navigation Tabs */}
-          <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800 self-start md:self-auto">
-            <button
-              type="button"
-              data-testid="tab-schedule"
-              onClick={() => setActiveTab('schedule')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                activeTab === 'schedule'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+          <div className="flex items-center gap-3 self-start md:self-auto">
+            <a
+              href="/bookings/recurring"
+              data-testid="link-recurring-booking"
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
             >
-              Schedule Grid
-            </button>
-            <button
-              type="button"
-              data-testid="tab-my-bookings"
-              onClick={() => setActiveTab('my-bookings')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                activeTab === 'my-bookings'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              <span>+</span>
+              <span>Recurring Booking</span>
+            </a>
+
+            <a
+              href="/bookings/my-bookings"
+              data-testid="link-my-bookings-page"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-blue-600/20 transition-all"
             >
-              My Bookings
-            </button>
-            {userRole === 'workplace_manager' && (
+              Manage My Bookings
+            </a>
+
+            {/* Navigation Tabs */}
+            <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800">
               <button
                 type="button"
-                data-testid="tab-admin"
-                onClick={() => setActiveTab('admin')}
+                data-testid="tab-schedule"
+                onClick={() => setActiveTab('schedule')}
                 className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  activeTab === 'admin'
+                  activeTab === 'schedule'
                     ? 'bg-blue-600 text-white shadow'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Workplace Admin
+                Schedule Grid
               </button>
-            )}
+              <button
+                type="button"
+                data-testid="tab-my-bookings"
+                onClick={() => setActiveTab('my-bookings')}
+                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                  activeTab === 'my-bookings'
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                My Bookings
+              </button>
+              {userRole === 'workplace_manager' && (
+                <button
+                  type="button"
+                  data-testid="tab-admin"
+                  onClick={() => setActiveTab('admin')}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    activeTab === 'admin'
+                      ? 'bg-blue-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Workplace Admin
+                </button>
+              )}
+            </div>
           </div>
         </header>
 

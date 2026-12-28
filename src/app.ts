@@ -11,8 +11,15 @@ export function createApp(
   const app = express();
   app.use(express.json());
 
-  app.use('/api/v1/floors', createFloorRouter(floorService));
-  app.use('/api/v1/bookings', createBookingRouter(bookingService));
+  // Mount API routers under both /api/v1 and /api
+  const floorRouter = createFloorRouter(floorService);
+  const bookingRouter = createBookingRouter(bookingService);
+
+  app.use('/api/v1/floors', floorRouter);
+  app.use('/api/floors', floorRouter);
+
+  app.use('/api/v1/bookings', bookingRouter);
+  app.use('/api/bookings', bookingRouter);
 
   return app;
 }

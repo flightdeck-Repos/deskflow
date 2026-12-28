@@ -21,7 +21,7 @@ describe('Database Schema & Concurrency Acceptance Tests', () => {
   });
 
   // Acceptance Criterion 1: Table schema, foreign keys, and indexes verification
-  test('Run Prisma migration up and verify table schemas and indexes in PostgreSQL test container', async () => {
+  test('test_schema_migration_creates_bookings_and_recurring_series_tables_with_indexes', async () => {
     const migrationSql = getInitialMigrationSql();
     expect(migrationSql).toBeDefined();
     expect(migrationSql.length).toBeGreaterThan(100);
@@ -30,16 +30,43 @@ describe('Database Schema & Concurrency Acceptance Tests', () => {
     expect(migrationSql).toContain('CREATE TABLE "floors"');
     expect(migrationSql).toContain('CREATE TABLE "desks"');
     expect(migrationSql).toContain('CREATE TABLE "meeting_rooms"');
+    expect(migrationSql).toContain('CREATE TABLE "recurring_series"');
     expect(migrationSql).toContain('CREATE TABLE "bookings"');
     expect(migrationSql).toContain('CREATE TABLE "booking_audit_logs"');
 
+    // Verify columns in recurring_series table
+    expect(migrationSql).toContain('"days_of_week" INT[] NOT NULL');
+    expect(migrationSql).toContain('"start_date" DATE NOT NULL');
+    expect(migrationSql).toContain('"end_date" DATE NOT NULL');
+    expect(migrationSql).toContain('"start_time_of_day" VARCHAR(5) NOT NULL');
+    expect(migrationSql).toContain('"end_time_of_day" VARCHAR(5) NOT NULL');
+
+    // Verify columns in bookings table including series_id foreign key
+    expect(migrationSql).toContain('"series_id" UUID');
+    expect(migrationSql).toContain('"resource_id" UUID NOT NULL');
+    expect(migrationSql).toContain('"resource_type" "ResourceType" NOT NULL');
+    expect(migrationSql).toContain('"user_id" VARCHAR(120) NOT NULL');
+    expect(migrationSql).toContain('"booking_date" DATE NOT NULL');
+    expect(migrationSql).toContain('"start_time" VARCHAR(5) NOT NULL');
+    expect(migrationSql).toContain('"end_time" VARCHAR(5) NOT NULL');
+    expect(migrationSql).toContain('"status" "BookingStatus" NOT NULL DEFAULT \'confirmed\'');
+
     // Verify foreign keys and cascade rules
     expect(migrationSql).toContain('REFERENCES "floors"("id") ON DELETE CASCADE');
+    expect(migrationSql).toContain('REFERENCES "recurring_series"("id") ON DELETE SET NULL');
     expect(migrationSql).toContain('REFERENCES "bookings"("id") ON DELETE CASCADE');
 
-    // Verify required performance indexes
-    expect(migrationSql).toContain('idx_bookings_resource_date');
-    expect(migrationSql).toContain('idx_bookings_user_date');
+    // Verify CHECK constraints
+    expect(migrationSql).toContain('CONSTRAINT "chk_recurring_series_status" CHECK ("status" IN (\'confirmed\', \'cancelled\', \'completed\'))');
+    expect(migrationSql).toContain('CONSTRAINT "chk_bookings_status" CHECK ("status" IN (\'confirmed\', \'cancelled\', \'completed\'))');
+
+    // Verify required performance and composite conflict indexes
+    expect(migrationSql).toContain('CREATE INDEX "idx_bookings_resource_date" ON "bookings"("resource_id", "booking_date", "status")');
+    expect(migrationSql).toContain('CREATE INDEX "idx_bookings_user_date" ON "bookings"("user_id", "booking_date")');
+    expect(migrationSql).toContain('CREATE INDEX "idx_bookings_floor_id" ON "bookings"("floor_id")');
+    expect(migrationSql).toContain('CREATE INDEX "idx_bookings_series_id" ON "bookings"("series_id")');
+    expect(migrationSql).toContain('CREATE INDEX "idx_recurring_series_user" ON "recurring_series"("user_id", "status")');
+    expect(migrationSql).toContain('CREATE INDEX "idx_recurring_series_resource" ON "recurring_series"("resource_id", "status")');
     expect(migrationSql).toContain('idx_desks_floor_id');
     expect(migrationSql).toContain('idx_meeting_rooms_floor_id');
     expect(migrationSql).toContain('idx_booking_audit_logs_booking_id');
@@ -54,15 +81,67 @@ describe('Database Schema & Concurrency Acceptance Tests', () => {
         SELECT table_name 
         FROM information_schema.tables 
         WHERE table_schema = 'public' 
-          AND table_name IN ('floors', 'desks', 'meeting_rooms', 'bookings', 'booking_audit_logs')
+          AND table_name IN ('floors', 'desks', 'meeting_rooms', 'recurring_series', 'bookings', 'booking_audit_logs')
         ORDER BY table_name;
       `);
       const tableNames = resTables.rows.map((r: { table_name: string }) => r.table_name);
       expect(tableNames).toContain('floors');
       expect(tableNames).toContain('desks');
       expect(tableNames).toContain('meeting_rooms');
+      expect(tableNames).toContain('recurring_series');
       expect(tableNames).toContain('bookings');
       expect(tableNames).toContain('booking_audit_logs');
+
+      // Verify recurring_series columns in information_schema
+      const resSeriesCols = await client.query(`
+        SELECT column_name, data_type 
+        FROM information_schema.columns 
+        WHERE table_name = 'recurring_series'
+        ORDER BY column_name;
+      `);
+      const seriesColNames = resSeriesCols.rows.map((c: { column_name: string }) => c.column_name);
+      expect(seriesColNames).toContain('id');
+      expect(seriesColNames).toContain('user_id');
+      expect(seriesColNames).toContain('resource_id');
+      expect(seriesColNames).toContain('resource_type');
+      expect(seriesColNames).toContain('frequency');
+      expect(seriesColNames).toContain('days_of_week');
+      expect(seriesColNames).toContain('start_date');
+      expect(seriesColNames).toContain('end_date');
+      expect(seriesColNames).toContain('start_time_of_day');
+      expect(seriesColNames).toContain('end_time_of_day');
+      expect(seriesColNames).toContain('status');
+
+      // Verify bookings columns in information_schema
+      const resBookingCols = await client.query(`
+        SELECT column_name, data_type 
+        FROM information_schema.columns 
+        WHERE table_name = 'bookings'
+        ORDER BY column_name;
+      `);
+      const bookingColNames = resBookingCols.rows.map((c: { column_name: string }) => c.column_name);
+      expect(bookingColNames).toContain('id');
+      expect(bookingColNames).toContain('series_id');
+      expect(bookingColNames).toContain('user_id');
+      expect(bookingColNames).toContain('resource_id');
+      expect(bookingColNames).toContain('floor_id');
+      expect(bookingColNames).toContain('booking_date');
+      expect(bookingColNames).toContain('start_time');
+      expect(bookingColNames).toContain('end_time');
+      expect(bookingColNames).toContain('status');
+
+      // Verify composite indexes exist in pg_indexes
+      const resIndexes = await client.query(`
+        SELECT indexname 
+        FROM pg_indexes 
+        WHERE tablename IN ('bookings', 'recurring_series');
+      `);
+      const indexNames = resIndexes.rows.map((i: { indexname: string }) => i.indexname);
+      expect(indexNames).toContain('idx_bookings_resource_date');
+      expect(indexNames).toContain('idx_bookings_user_date');
+      expect(indexNames).toContain('idx_bookings_series_id');
+      expect(indexNames).toContain('idx_recurring_series_user');
+      expect(indexNames).toContain('idx_recurring_series_resource');
 
       // Verify exclusion constraint exists
       const resConstraints = await client.query(`
