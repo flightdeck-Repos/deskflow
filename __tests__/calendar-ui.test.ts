@@ -1,11 +1,46 @@
 import React from 'react';
+import crypto from 'crypto';
 import { ScheduleGrid, OPERATING_HOURS, SpaceRow } from '../src/components/calendar/ScheduleGrid';
 import { DatePickerBar } from '../src/components/calendar/DatePickerBar';
 import { BookingCard } from '../src/components/calendar/BookingCard';
 import BookingsPage, { MyBookingItem } from '../src/app/(dashboard)/bookings/page';
 import { middleware, isValidSessionToken } from '../src/middleware';
 
+const TEST_SECRET = 'test_deskflow_jwt_secret_key_32bytes_long!';
+
+function createTestSignedJwt(payload: Record<string, any>): string {
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const headerB64 = Buffer.from(JSON.stringify(header)).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', TEST_SECRET)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest('base64url');
+  return `${headerB64}.${payloadB64}.${signature}`;
+}
+
 describe('Booking Calendar View and Cancellation Management Acceptance Tests', () => {
+  let employeeToken: string;
+  let managerToken: string;
+
+  beforeAll(() => {
+    process.env.JWT_SECRET = TEST_SECRET;
+    employeeToken = createTestSignedJwt({
+      sub: 'usr_emp_1',
+      name: 'Test Employee',
+      email: 'employee@example.com',
+      role: 'employee',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    });
+    managerToken = createTestSignedJwt({
+      sub: 'usr_manager_1',
+      name: 'Workplace Manager',
+      email: 'manager@example.com',
+      role: 'workplace_manager',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    });
+  });
+
   const sampleSpaces: SpaceRow[] = [
     {
       id: 'desk-001',
@@ -55,11 +90,10 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
   // Unit test to write first 1:
   // Render ScheduleGrid component and assert hourly slots between 08:00 and 20:00 render accurately.
   test('Render ScheduleGrid component and assert hourly slots between 08:00 and 20:00 render accurately.', () => {
-    // Assert full operating hours range includes 08:00 through 20:00
     expect(OPERATING_HOURS).toContain('08:00');
     expect(OPERATING_HOURS).toContain('12:00');
     expect(OPERATING_HOURS).toContain('20:00');
-    expect(OPERATING_HOURS.length).toBe(13); // 08:00, 09:00, ..., 20:00
+    expect(OPERATING_HOURS.length).toBe(13);
 
     const element = React.createElement(ScheduleGrid, {
       spaces: sampleSpaces,
@@ -70,7 +104,6 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
     expect(element.props.spaces).toHaveLength(2);
     expect(element.props.selectedDate).toBe('2026-04-15');
 
-    // Verify first row slot statuses
     const deskSlots = element.props.spaces[0].slots;
     expect(deskSlots['08:00']).toBe('available');
     expect(deskSlots['10:00']).toBe('booked');
@@ -116,21 +149,18 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
       }
     ];
 
-    // Trigger mock cancellation execution
     await mockApiCancel(bookingIdToCancel);
     expect(cancelCalled).toBe(true);
     expect(cancelledId).toBe(bookingIdToCancel);
 
-    // Filter out cancelled card as the page component does
     const updatedBookings = initialBookings.filter((b) => b.booking_id !== bookingIdToCancel);
     expect(updatedBookings).toHaveLength(1);
     expect(updatedBookings[0].booking_id).toBe('b-stay-456');
 
-    // Instantiate BookingsPage with the updated list and assert card removal
     const pageElement = React.createElement(BookingsPage, {
       initialMyBookings: updatedBookings,
       onApiCancel: mockApiCancel,
-      authToken: 'valid_token'
+      authToken: employeeToken
     });
 
     expect(pageElement.props.initialMyBookings).toHaveLength(1);
@@ -144,14 +174,13 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
       initialDate: '2026-04-15',
       initialFloorId: 'floor-001',
       initialSpaces: sampleSpaces,
-      authToken: 'valid_token'
+      authToken: employeeToken
     });
 
     expect(pageElement).toBeDefined();
     expect(pageElement.props.initialDate).toBe('2026-04-15');
     expect(pageElement.props.initialSpaces).toHaveLength(2);
 
-    // Assert that the matrix reflects both desk and meeting room availability
     const deskSpace = pageElement.props.initialSpaces?.[0];
     const roomSpace = pageElement.props.initialSpaces?.[1];
 
@@ -174,7 +203,6 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
       confirmedBookingId = id;
     };
 
-    // Render BookingCard with canCancel = true
     const cardElement = React.createElement(BookingCard, {
       id: 'booking-prompt-001',
       spaceLabel: 'D-205',
@@ -190,12 +218,10 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
 
     expect(cardElement.props.canCancel).toBe(true);
 
-    // Simulate clicking cancel on card
     cardElement.props.onCancelClick?.('booking-prompt-001');
     expect(promptShown).toBe(true);
     expect(confirmedBookingId).toBe('booking-prompt-001');
 
-    // Confirm prompt action
     const mockApiCancel = jest.fn().mockResolvedValue({ booking_id: confirmedBookingId, status: 'cancelled' });
     const cancelResponse = await mockApiCancel(confirmedBookingId);
     expect(cancelResponse.status).toBe('cancelled');
@@ -207,25 +233,20 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
     let latestRequestId = 0;
     let finalRenderedDate: string | null = null;
 
-    // Simulate async data fetching function with request id checking
     const triggerDateFetch = async (targetDate: string, delayMs: number) => {
       const currentRequestId = ++latestRequestId;
       await new Promise((resolve) => setTimeout(resolve, delayMs));
 
-      // Condition: only update if this was the latest triggered request
       if (currentRequestId === latestRequestId) {
         finalRenderedDate = targetDate;
       }
     };
 
-    // Simulate rapid date changes: Date 1 (slow network 50ms), Date 2 (medium 30ms), Date 3 (fast 10ms)
     const p1 = triggerDateFetch('2026-04-18', 50);
     const p2 = triggerDateFetch('2026-04-19', 30);
     const p3 = triggerDateFetch('2026-04-20', 10);
 
     await Promise.all([p1, p2, p3]);
-
-    // Despite p1 completing last in absolute time (50ms), p3 was the final selection
     expect(finalRenderedDate).toBe('2026-04-20');
   });
 
@@ -273,7 +294,7 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
       userRole: 'workplace_manager',
       initialAdminBookings: adminBookings,
       onApiCancel: mockAdminCancel,
-      authToken: 'manager_token'
+      authToken: managerToken
     });
 
     expect(pageElement.props.userRole).toBe('workplace_manager');
@@ -283,7 +304,6 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
     expect(mockAdminCancel).toHaveBeenCalledWith('b-admin-999', 'Deep floor sanitization');
   });
 
-  // Authentication guards tests
   test('Middleware rejects unauthenticated access to /bookings with 401 and redirects to /login', () => {
     const unauthenticatedReq = {
       url: 'https://example.com/bookings',
@@ -305,7 +325,7 @@ describe('Booking Calendar View and Cancellation Management Acceptance Tests', (
     const authenticatedReq = {
       url: 'https://example.com/bookings',
       cookies: {
-        get: (name: string) => (name === 'token' ? { value: 'valid_token' } : undefined)
+        get: (name: string) => (name === 'token' ? { value: employeeToken } : undefined)
       },
       headers: {
         get: () => null

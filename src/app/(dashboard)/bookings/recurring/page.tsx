@@ -40,7 +40,7 @@ export default function RecurringBookingPage({
   ],
   onApiValidate,
   onApiCreateSeries,
-  authToken = 'valid_token'
+  authToken
 }: RecurringPageProps) {
   // Form state
   const [resourceType, setResourceType] = useState<'desk' | 'room'>('desk');
@@ -137,12 +137,12 @@ export default function RecurringBookingPage({
       if (onApiValidate) {
         result = await onApiValidate(payload);
       } else {
-        const token = authToken || 'valid_token';
+        const token = authToken || (typeof window !== 'undefined' ? localStorage.getItem('token') : '') || '';
         const res = await fetch('/api/v1/bookings/recurring/validate', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
           },
           body: JSON.stringify(payload)
         });
@@ -186,12 +186,12 @@ export default function RecurringBookingPage({
       if (onApiCreateSeries) {
         await onApiCreateSeries(payload);
       } else {
-        const token = authToken || 'valid_token';
+        const token = authToken || (typeof window !== 'undefined' ? localStorage.getItem('token') : '') || '';
         const res = await fetch('/api/v1/bookings/recurring', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
           },
           body: JSON.stringify(payload)
         });
@@ -465,7 +465,6 @@ export default function RecurringBookingPage({
           onConfirmSeries={handleConfirmSeries}
           onSelectAlternativeResource={() => {
             setIsDrawerOpen(false);
-            // Focus or scroll back to resource selector
             const el = document.getElementById('resource-select');
             if (el) el.focus();
           }}

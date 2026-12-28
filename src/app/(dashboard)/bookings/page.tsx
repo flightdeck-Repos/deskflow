@@ -62,10 +62,9 @@ export default function BookingsPage({
     }
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('token');
-      // If no token in localStorage, check session/cookie fallback
       return Boolean(stored);
     }
-    return true; // Default server render assumption until mounted
+    return true;
   });
 
   const [activeTab, setActiveTab] = useState<'schedule' | 'my-bookings' | 'admin'>('schedule');
@@ -121,11 +120,11 @@ export default function BookingsPage({
   }, [authToken]);
 
   const getEffectiveToken = useCallback(() => {
-    if (authToken !== undefined) return authToken;
+    if (authToken !== undefined) return authToken || '';
     if (typeof window !== 'undefined') {
       return localStorage.getItem('token') || '';
     }
-    return 'valid_token';
+    return '';
   }, [authToken]);
 
   // Load floors on mount
@@ -134,7 +133,8 @@ export default function BookingsPage({
 
     const fetchFloors = async () => {
       try {
-        const token = getEffectiveToken() || (userRole === 'workplace_manager' ? 'manager_token' : 'valid_token');
+        const token = getEffectiveToken();
+        if (!token) return;
         const res = await fetch('/api/v1/floors', {
           headers: { Authorization: `Bearer ${token}` }
         });
@@ -154,17 +154,18 @@ export default function BookingsPage({
       }
     };
     fetchFloors();
-  }, [isAuthenticated, getEffectiveToken, userRole]);
+  }, [isAuthenticated, getEffectiveToken]);
 
   // Load Schedule Grid data for the chosen date and floor
   const loadScheduleData = useCallback(async (date: string, floorId: string) => {
-    if (initialSpaces && initialSpaces.length > 0) return; // Keep mocked data for unit tests
+    if (initialSpaces && initialSpaces.length > 0) return;
 
     const requestId = ++latestDateRequestRef.current;
     setIsGridLoading(true);
 
     try {
-      const token = getEffectiveToken() || 'valid_token';
+      const token = getEffectiveToken();
+      if (!token) return;
       const res = await fetch(
         `/api/v1/floors/${floorId}/availability?date=${date}&start_time=08:00&end_time=20:00`,
         { headers: { Authorization: `Bearer ${token}` } }
@@ -179,11 +180,9 @@ export default function BookingsPage({
       if (!res.ok) throw new Error('Failed to load space availability');
       const data = await res.json();
 
-      // Only apply data if this request was the latest triggered
       if (requestId === latestDateRequestRef.current) {
         const newSpaces: SpaceRow[] = (data.spaces || []).map((s: any) => {
           const slots: Record<string, 'available' | 'booked'> = {};
-          // Construct hourly slot map
           for (let h = 8; h < 20; h++) {
             const hourStr = `${String(h).padStart(2, '0')}:00`;
             slots[hourStr] = s.status;
@@ -225,8 +224,9 @@ export default function BookingsPage({
     if (initialMyBookings) return;
     try {
       setIsMyBookingsLoading(true);
-      const token = getEffectiveToken() || 'valid_token';
-      const res = await fetch('/api/v1/bookings/my', {
+      const token = getEffectiveToken();
+      if (!token) return;
+      const res = await fetch('/api/v1/bookings/my?limit=50&offset=0', {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.status === 401) {
@@ -236,7 +236,8 @@ export default function BookingsPage({
       }
       if (res.ok) {
         const data = await res.json();
-        setMyBookings(data);
+        const list = Array.isArray(data) ? data : data.bookings || [];
+        setMyBookings(list);
       }
     } catch {
       setErrorMessage('Failed to load your reservations');
@@ -249,8 +250,9 @@ export default function BookingsPage({
   const loadAdminBookings = useCallback(async () => {
     if (initialAdminBookings || userRole !== 'workplace_manager') return;
     try {
-      const token = getEffectiveToken() || 'manager_token';
-      const res = await fetch('/api/v1/bookings', {
+      const token = getEffectiveToken();
+      if (!token) return;
+      const res = await fetch('/api/v1/bookings?limit=50&offset=0', {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.status === 401) {
@@ -260,7 +262,8 @@ export default function BookingsPage({
       }
       if (res.ok) {
         const data = await res.json();
-        setAdminBookings(data);
+        const list = Array.isArray(data) ? data : data.bookings || [];
+        setAdminBookings(list);
       }
     } catch {
       setErrorMessage('Failed to load workplace reservations');
@@ -295,7 +298,7 @@ export default function BookingsPage({
       if (onApiCancel) {
         await onApiCancel(pendingCancelId, cancelReason);
       } else {
-        const token = getEffectiveToken() || (userRole === 'workplace_manager' ? 'manager_token' : 'valid_token');
+        const token = getEffectiveToken();
         const res = await fetch(`/api/v1/bookings/${pendingCancelId}`, {
           method: 'DELETE',
           headers: {
@@ -317,7 +320,6 @@ export default function BookingsPage({
         }
       }
 
-      // Remove or update the cancelled booking card from state
       setMyBookings((prev) => prev.filter((b) => b.booking_id !== pendingCancelId));
       setAdminBookings((prev) =>
         prev.map((b) =>

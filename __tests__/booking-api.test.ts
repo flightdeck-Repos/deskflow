@@ -1,6 +1,20 @@
 import request from 'supertest';
+import crypto from 'crypto';
 import { createApp } from '../src/app';
 import { BookingService, detectConflict } from '../src/services/booking-service';
+
+const TEST_SECRET = 'test_deskflow_jwt_secret_key_32bytes_long!';
+
+function createTestSignedJwt(payload: Record<string, any>): string {
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const headerB64 = Buffer.from(JSON.stringify(header)).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', TEST_SECRET)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest('base64url');
+  return `${headerB64}.${payloadB64}.${signature}`;
+}
 
 describe('Booking Creation and Conflict Detection Engine', () => {
   const floorId = 'a0000000-0000-0000-0000-000000000001';
@@ -12,12 +26,29 @@ describe('Booking Creation and Conflict Detection Engine', () => {
   let bookingService: BookingService;
   let app: any;
 
-  // Set up mock database state
   let simulatedDbBookings: any[] = [];
   let simulatedAuditLogs: any[] = [];
 
-  const employeeToken = 'valid_token';     // usr_emp_1, role: employee
-  const managerToken = 'manager_token';   // usr_manager_1, role: workplace_manager
+  let employeeToken: string;
+  let managerToken: string;
+
+  beforeAll(() => {
+    process.env.JWT_SECRET = TEST_SECRET;
+    employeeToken = createTestSignedJwt({
+      sub: 'usr_emp_1',
+      name: 'Test Employee',
+      email: 'employee@example.com',
+      role: 'employee',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    });
+    managerToken = createTestSignedJwt({
+      sub: 'usr_manager_1',
+      name: 'Workplace Manager',
+      email: 'manager@example.com',
+      role: 'workplace_manager',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    });
+  });
 
   beforeEach(() => {
     simulatedDbBookings = [];
@@ -57,12 +88,11 @@ describe('Booking Creation and Conflict Detection Engine', () => {
       booking: {
         findMany: jest.fn().mockImplementation(({ where }) => {
           return Promise.resolve(
-            simulatedDbBookings.filter(b => {
+            simulatedDbBookings.filter((b) => {
               if (where.resource_id && b.resource_id !== where.resource_id) return false;
               if (where.user_id && b.user_id !== where.user_id) return false;
               if (where.status && b.status !== where.status) return false;
               if (where.AND && Array.isArray(where.AND)) {
-                // Check overlapping condition: start_time < requested.endTime AND end_time > requested.startTime
                 for (const cond of where.AND) {
                   if (cond.start_time?.lt && !(b.start_time < cond.start_time.lt)) return false;
                   if (cond.end_time?.gt && !(b.end_time > cond.end_time.gt)) return false;
@@ -73,7 +103,7 @@ describe('Booking Creation and Conflict Detection Engine', () => {
           );
         }),
         findUnique: jest.fn().mockImplementation(({ where }) => {
-          const found = simulatedDbBookings.find(b => b.id === where.id);
+          const found = simulatedDbBookings.find((b) => b.id === where.id);
           return Promise.resolve(found || null);
         }),
         create: jest.fn().mockImplementation(({ data }) => {
@@ -86,7 +116,7 @@ describe('Booking Creation and Conflict Detection Engine', () => {
           return Promise.resolve(newRec);
         }),
         update: jest.fn().mockImplementation(({ where, data }) => {
-          const idx = simulatedDbBookings.findIndex(b => b.id === where.id);
+          const idx = simulatedDbBookings.findIndex((b) => b.id === where.id);
           if (idx !== -1) {
             simulatedDbBookings[idx] = { ...simulatedDbBookings[idx], ...data };
             return Promise.resolve(simulatedDbBookings[idx]);
@@ -119,49 +149,23 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     app = createApp(undefined, bookingService);
   });
 
-  // Acceptance unit test specified in requirements
   test('test_detect_conflict_returns_true_for_overlapping_intervals_and_false_for_adjacent_intervals', () => {
-    // Overlapping intervals:
-    // Existing: 09:00 - 12:00, Requested: 10:00 - 11:00 (enclosed inside)
     expect(detectConflict({ startTime: '10:00', endTime: '11:00' }, { startTime: '09:00', endTime: '12:00' })).toBe(true);
-
-    // Existing: 09:00 - 12:00, Requested: 08:30 - 09:30 (overlaps start boundary)
     expect(detectConflict({ startTime: '08:30', endTime: '09:30' }, { startTime: '09:00', endTime: '12:00' })).toBe(true);
-
-    // Existing: 09:00 - 12:00, Requested: 11:30 - 12:30 (overlaps end boundary)
     expect(detectConflict({ startTime: '11:30', endTime: '12:30' }, { startTime: '09:00', endTime: '12:00' })).toBe(true);
-
-    // Existing: 14:00 - 15:30, Requested: 15:00 - 16:00 (overlaps end boundary)
     expect(detectConflict({ startTime: '15:00', endTime: '16:00' }, { startTime: '14:00', endTime: '15:30' })).toBe(true);
-
-    // Completely encompassing:
-    // Existing: 10:00 - 11:00, Requested: 09:00 - 12:00
     expect(detectConflict({ startTime: '09:00', endTime: '12:00' }, { startTime: '10:00', endTime: '11:00' })).toBe(true);
-
-    // Exact same interval:
     expect(detectConflict({ startTime: '09:00', endTime: '12:00' }, { startTime: '09:00', endTime: '12:00' })).toBe(true);
 
-    // Adjacent intervals touching at exact boundary minute (NO conflict):
-    // Requested: 12:00 - 14:00 touches existing 09:00 - 12:00 at 12:00
     expect(detectConflict({ startTime: '12:00', endTime: '14:00' }, { startTime: '09:00', endTime: '12:00' })).toBe(false);
-
-    // Requested: 08:00 - 09:00 touches existing 09:00 - 12:00 at 09:00
     expect(detectConflict({ startTime: '08:00', endTime: '09:00' }, { startTime: '09:00', endTime: '12:00' })).toBe(false);
-
-    // Non-adjacent, completely separated:
     expect(detectConflict({ startTime: '13:00', endTime: '14:00' }, { startTime: '09:00', endTime: '12:00' })).toBe(false);
     expect(detectConflict({ startTime: '07:00', endTime: '08:00' }, { startTime: '09:00', endTime: '12:00' })).toBe(false);
   });
 
-  // Acceptance Criterion 1:
-  // Given Desk A is reserved from 09:00 to 12:00 on 2025-06-02,
-  // When another user submits a reservation request for Desk A from 10:00 to 11:00 on 2025-06-02,
-  // Then the system rejects the booking with an HTTP 409 Conflict error indicating the overlapping time slot.
   test('Desk A conflict returns HTTP 409 when booking 10:00 to 11:00 overlapping existing 09:00 to 12:00', async () => {
-    // Future date
     const bookingDate = '2027-06-02';
 
-    // Seed existing booking: Desk A from 09:00 to 12:00
     simulatedDbBookings.push({
       id: 'existing-booking-1',
       user_id: 'user_first',
@@ -193,14 +197,9 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     expect(res.body.conflicting_slot.endTime).toBe('12:00');
   });
 
-  // Acceptance Criterion 2:
-  // Given Desk A is reserved from 09:00 to 12:00 on 2025-06-02,
-  // When a user submits a booking request for Desk A from 12:00 to 14:00 on 2025-06-02,
-  // Then the booking is accepted and confirmed without conflict.
   test('Desk A booking from 12:00 to 14:00 is confirmed without conflict adjacent to 09:00 to 12:00', async () => {
     const bookingDate = '2027-06-02';
 
-    // Seed existing booking: Desk A from 09:00 to 12:00
     simulatedDbBookings.push({
       id: 'existing-booking-1',
       user_id: 'user_first',
@@ -231,21 +230,15 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     expect(res.body.end_time).toBe('14:00');
     expect(res.body.resource_id).toBe(deskId);
 
-    // Verify advisory lock was acquired during the transaction
     expect(mockPrisma.$executeRawUnsafe).toHaveBeenCalledWith(
       expect.stringContaining('pg_advisory_xact_lock'),
       `${deskId}:${bookingDate}`
     );
   });
 
-  // Acceptance Criterion 3:
-  // Given Meeting Room 1 is booked from 14:00 to 15:30 on 2025-06-02,
-  // When an employee attempts to book Meeting Room 1 from 15:00 to 16:00 on 2025-06-02,
-  // Then the system blocks the reservation and returns an HTTP 409 Conflict error specifying the conflicting meeting slot.
   test('Meeting Room 1 blocks overlapping reservation 15:00 to 16:00 when booked 14:00 to 15:30 with 409', async () => {
     const bookingDate = '2027-06-02';
 
-    // Seed existing meeting room booking from 14:00 to 15:30
     simulatedDbBookings.push({
       id: 'existing-room-booking-1',
       user_id: 'user_meeting_host',
@@ -277,7 +270,6 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     expect(res.body.conflicting_slot.endTime).toBe('15:30');
   });
 
-  // Concurrency test using Promise.all
   test('Simulate two concurrent POST /api/v1/bookings requests using Promise.all and assert one 201 and one 409.', async () => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -313,11 +305,9 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     expect(conflictRes.body.error).toMatch(/already reserved|overlapping|Conflict/i);
   });
 
-  // Cancellation releases slot immediately
   test('Cancelled reservation releases slot immediately for subsequent bookings', async () => {
     const bookingDate = '2027-06-02';
 
-    // Seed existing booking that was cancelled
     simulatedDbBookings.push({
       id: 'existing-cancelled-1',
       user_id: 'user_cancelled',
@@ -330,7 +320,6 @@ describe('Booking Creation and Conflict Detection Engine', () => {
       status: 'cancelled'
     });
 
-    // New booking for same slot succeeds because previous booking is cancelled
     const res = await request(app)
       .post('/api/bookings')
       .set('Authorization', `Bearer ${employeeToken}`)
@@ -347,7 +336,6 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     expect(res.body.status).toBe('confirmed');
   });
 
-  // Non-owner DELETE returns 403 Forbidden
   test('Verify non-owner DELETE /api/v1/bookings/:id returns 403 Forbidden.', async () => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -374,7 +362,6 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     expect(simulatedDbBookings[0].status).toBe('confirmed');
   });
 
-  // Workplace manager DELETE creates audit log
   test('Verify workplace manager DELETE /api/v1/bookings/:id creates record in booking_audit_logs.', async () => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -411,7 +398,6 @@ describe('Booking Creation and Conflict Detection Engine', () => {
     expect(simulatedAuditLogs[0].performed_by).toBe('usr_manager_1');
   });
 
-  // Unauthenticated request returns 401
   test('Unauthenticated request returns 401 Unauthorized', async () => {
     const resPost = await request(app).post('/api/bookings').send({});
     expect(resPost.status).toBe(401);

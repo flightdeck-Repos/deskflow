@@ -1,9 +1,36 @@
 import React from 'react';
+import crypto from 'crypto';
 import { FloorCanvas, DeskData, RoomData } from '../src/components/floor-plan/FloorCanvas';
 import { BookingModal } from '../src/components/floor-plan/BookingModal';
 import FloorPlanPage from '../src/app/(dashboard)/floor-plan/page';
 
+const TEST_SECRET = 'test_deskflow_jwt_secret_key_32bytes_long!';
+
+function createTestSignedJwt(payload: Record<string, any>): string {
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const headerB64 = Buffer.from(JSON.stringify(header)).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', TEST_SECRET)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest('base64url');
+  return `${headerB64}.${payloadB64}.${signature}`;
+}
+
 describe('Interactive Floor Plan UI Acceptance & Unit Tests', () => {
+  let employeeToken: string;
+
+  beforeAll(() => {
+    process.env.JWT_SECRET = TEST_SECRET;
+    employeeToken = createTestSignedJwt({
+      sub: 'usr_emp_1',
+      name: 'Test Employee',
+      email: 'employee@example.com',
+      role: 'employee',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    });
+  });
+
   const mockDesks: DeskData[] = [
     {
       id: 'desk-uuid-001',
@@ -166,6 +193,7 @@ describe('Interactive Floor Plan UI Acceptance & Unit Tests', () => {
       initialFloorId: floorId,
       initialDesks: currentDesks,
       initialRooms: mockRooms,
+      authToken: employeeToken,
       onApiBooking: mockApiBooking
     });
 
@@ -194,7 +222,8 @@ describe('Interactive Floor Plan UI Acceptance & Unit Tests', () => {
       initialFloors,
       initialFloorId: emptyFloorId,
       initialDesks: emptyDesks,
-      initialRooms: emptyRooms
+      initialRooms: emptyRooms,
+      authToken: employeeToken
     });
 
     expect(pageElement.props.initialDesks).toHaveLength(0);

@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 
 export interface AuthenticatedUser {
   id: string;
@@ -16,7 +17,78 @@ declare global {
 }
 
 /**
+ * Returns the JWT signing secret from environment.
+ * Throws an error if JWT_SECRET is not configured.
+ */
+export function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is missing');
+  }
+  return secret;
+}
+
+/**
+ * Safely converts Base64 / Base64URL string to Buffer.
+ */
+function base64UrlToBuffer(str: string): Buffer {
+  let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
+  while (base64.length % 4 !== 0) {
+    base64 += '=';
+  }
+  return Buffer.from(base64, 'base64');
+}
+
+/**
+ * Cryptographically verifies HMAC-SHA256 JWT signature against JWT_SECRET.
+ * Refuses unsigned tokens (alg 'none' or missing signature).
+ */
+export function verifyJwtSignature(token: string): any {
+  const secret = getJwtSecret();
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed JWT: must consist of 3 segments');
+  }
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  if (!headerB64 || !payloadB64 || !signatureB64) {
+    throw new Error('Malformed JWT: header, payload, or signature segment is empty');
+  }
+
+  const header = JSON.parse(base64UrlToBuffer(headerB64).toString('utf8'));
+  if (header.alg !== 'HS256') {
+    throw new Error(`Unsupported algorithm: ${header.alg}`);
+  }
+
+  const dataToSign = `${headerB64}.${payloadB64}`;
+  const expectedSignature = crypto
+    .createHmac('sha256', secret)
+    .update(dataToSign)
+    .digest();
+
+  const actualSignature = base64UrlToBuffer(signatureB64);
+  if (
+    actualSignature.length !== expectedSignature.length ||
+    !crypto.timingSafeEqual(actualSignature, expectedSignature)
+  ) {
+    throw new Error('Invalid JWT signature');
+  }
+
+  const payload = JSON.parse(base64UrlToBuffer(payloadB64).toString('utf8'));
+
+  if (payload.exp && typeof payload.exp === 'number') {
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp < now) {
+      throw new Error('Token has expired');
+    }
+  }
+
+  return payload;
+}
+
+/**
  * Validates Bearer authentication token from Authorization header.
+ * Checks signature of every JWT with secret from environment and refuses unsigned tokens.
  * Returns 401 Unauthorized if token is missing or invalid.
  */
 export function authenticateToken(req: Request, res: Response, next: NextFunction): void {
@@ -32,36 +104,16 @@ export function authenticateToken(req: Request, res: Response, next: NextFunctio
     return;
   }
 
-  // Parse simulated/signed JWT payload or base64 token
   try {
-    if (token.startsWith('ey')) {
-      const parts = token.split('.');
-      if (parts.length >= 2) {
-        const payloadJson = Buffer.from(parts[1], 'base64').toString('utf8');
-        const payload = JSON.parse(payloadJson);
-        req.user = {
-          id: payload.sub || payload.id || 'usr_default',
-          name: payload.name || 'Anonymous User',
-          email: payload.email || 'user@example.com',
-          role: payload.role === 'workplace_manager' ? 'workplace_manager' : 'employee'
-        };
-        return next();
-      }
-    }
-
-    // Default mock valid bearer tokens for tests and development
-    if (token === 'valid_token' || token === 'manager_token') {
-      req.user = {
-        id: token === 'manager_token' ? 'usr_manager_1' : 'usr_emp_1',
-        name: token === 'manager_token' ? 'Workplace Manager' : 'Test Employee',
-        email: token === 'manager_token' ? 'manager@example.com' : 'employee@example.com',
-        role: token === 'manager_token' ? 'workplace_manager' : 'employee'
-      };
-      return next();
-    }
-
-    res.status(401).json({ error: 'Unauthorized: invalid token signature or payload' });
+    const payload = verifyJwtSignature(token);
+    req.user = {
+      id: payload.sub || payload.id || 'usr_default',
+      name: payload.name || 'Anonymous User',
+      email: payload.email || 'user@example.com',
+      role: payload.role === 'workplace_manager' ? 'workplace_manager' : 'employee'
+    };
+    next();
   } catch {
-    res.status(401).json({ error: 'Unauthorized: invalid token format' });
+    res.status(401).json({ error: 'Unauthorized: invalid token signature or payload' });
   }
 }
