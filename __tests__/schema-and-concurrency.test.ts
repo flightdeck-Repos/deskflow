@@ -60,9 +60,9 @@ describe('Database Schema & Concurrency Acceptance Tests', () => {
     expect(migrationSql).toContain('CONSTRAINT "chk_recurring_series_status" CHECK ("status" IN (\'confirmed\', \'cancelled\', \'completed\'))');
     expect(migrationSql).toContain('CONSTRAINT "chk_bookings_status" CHECK ("status" IN (\'confirmed\', \'cancelled\', \'completed\'))');
 
-    // Verify required four-column composite conflict index
+    // Verify composite conflict index covering status alongside resource and time boundaries
     expect(migrationSql).toContain(
-      'CREATE INDEX "idx_bookings_conflict_window" ON "bookings"("resource_id", "booking_date", "start_time", "end_time")'
+      'CREATE INDEX "idx_bookings_conflict_window" ON "bookings"("resource_id", "status", "booking_date", "start_time", "end_time")'
     );
     expect(migrationSql).toContain('CREATE INDEX "idx_bookings_resource_date" ON "bookings"("resource_id", "booking_date", "status")');
     expect(migrationSql).toContain('CREATE INDEX "idx_bookings_user_date" ON "bookings"("user_id", "booking_date")');

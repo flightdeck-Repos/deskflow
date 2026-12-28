@@ -123,8 +123,8 @@ CREATE INDEX "idx_meeting_rooms_floor_id" ON "meeting_rooms"("floor_id");
 CREATE INDEX "idx_recurring_series_user" ON "recurring_series"("user_id", "status");
 CREATE INDEX "idx_recurring_series_resource" ON "recurring_series"("resource_id", "status");
 
--- Composite indexes on bookings for conflict queries (four columns: resource_id, booking_date, start_time, end_time) and user lookups
-CREATE INDEX "idx_bookings_conflict_window" ON "bookings"("resource_id", "booking_date", "start_time", "end_time");
+-- Composite indexes on bookings covering status alongside resource and time boundaries for conflict queries
+CREATE INDEX "idx_bookings_conflict_window" ON "bookings"("resource_id", "status", "booking_date", "start_time", "end_time");
 CREATE INDEX "idx_bookings_resource_date" ON "bookings"("resource_id", "booking_date", "status");
 CREATE INDEX "idx_bookings_user_date" ON "bookings"("user_id", "booking_date");
 CREATE INDEX "idx_bookings_floor_id" ON "bookings"("floor_id");
