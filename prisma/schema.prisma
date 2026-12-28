@@ -1,0 +1,116 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ResourceType {
+  desk
+  room
+}
+
+enum BookingStatus {
+  confirmed
+  cancelled
+  completed
+}
+
+enum AuditAction {
+  create
+  cancel
+  override
+}
+
+model Floor {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  building_name String        @db.VarChar(120)
+  floor_number  Int
+  name          String        @db.VarChar(120)
+  layout_svg_url String?      @db.VarChar(500)
+  is_active     Boolean       @default(true)
+  created_at    DateTime      @default(now()) @db.Timestamptz(6)
+
+  desks         Desk[]
+  meeting_rooms MeetingRoom[]
+  bookings      Booking[]
+
+  @@map("floors")
+}
+
+model Desk {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  floor_id   String   @db.Uuid
+  code       String   @db.VarChar(50)
+  x_pos      Decimal  @db.Decimal(10, 2)
+  y_pos      Decimal  @db.Decimal(10, 2)
+  width      Decimal  @db.Decimal(10, 2)
+  height     Decimal  @db.Decimal(10, 2)
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  floor      Floor    @relation(fields: [floor_id], references: [id], onDelete: Cascade)
+
+  @@unique([floor_id, code])
+  @@index([floor_id], name: "idx_desks_floor_id")
+  @@map("desks")
+}
+
+model MeetingRoom {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  floor_id   String   @db.Uuid
+  name       String   @db.VarChar(120)
+  capacity   Int
+  x_pos      Decimal  @db.Decimal(10, 2)
+  y_pos      Decimal  @db.Decimal(10, 2)
+  width      Decimal  @db.Decimal(10, 2)
+  height     Decimal  @db.Decimal(10, 2)
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  floor      Floor    @relation(fields: [floor_id], references: [id], onDelete: Cascade)
+
+  @@index([floor_id], name: "idx_meeting_rooms_floor_id")
+  @@map("meeting_rooms")
+}
+
+model Booking {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id             String             @db.VarChar(120)
+  resource_type       ResourceType
+  resource_id         String             @db.Uuid
+  floor_id            String             @db.Uuid
+  booking_date        DateTime           @db.Date
+  start_time          String             @db.VarChar(5)
+  end_time            String             @db.VarChar(5)
+  status              BookingStatus      @default(confirmed)
+  cancellation_reason String?            @db.VarChar(255)
+  cancelled_by        String?            @db.VarChar(120)
+  cancelled_at        DateTime?          @db.Timestamptz(6)
+  created_at          DateTime           @default(now()) @db.Timestamptz(6)
+
+  floor               Floor              @relation(fields: [floor_id], references: [id], onDelete: Cascade)
+  audit_logs          BookingAuditLog[]
+
+  @@index([resource_id, booking_date, status], name: "idx_bookings_resource_date")
+  @@index([user_id, booking_date], name: "idx_bookings_user_date")
+  @@index([floor_id], name: "idx_bookings_floor_id")
+  @@map("bookings")
+}
+
+model BookingAuditLog {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  booking_id        String       @db.Uuid
+  action            AuditAction
+  performed_by      String       @db.VarChar(120)
+  performed_by_role String       @db.VarChar(60)
+  reason            String?      @db.VarChar(255)
+  created_at        DateTime     @default(now()) @db.Timestamptz(6)
+
+  booking           Booking      @relation(fields: [booking_id], references: [id], onDelete: Cascade)
+
+  @@index([booking_id], name: "idx_booking_audit_logs_booking_id")
+  @@map("booking_audit_logs")
+}
