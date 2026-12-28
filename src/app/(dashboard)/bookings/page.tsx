@@ -371,46 +371,65 @@ export default function BookingsPage({
             </p>
           </div>
 
-          {/* Navigation Tabs */}
-          <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800 self-start md:self-auto">
-            <button
-              type="button"
-              data-testid="tab-schedule"
-              onClick={() => setActiveTab('schedule')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                activeTab === 'schedule'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+          <div className="flex items-center gap-3 self-start md:self-auto">
+            <a
+              href="/bookings/recurring"
+              data-testid="link-recurring-booking"
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
             >
-              Schedule Grid
-            </button>
-            <button
-              type="button"
-              data-testid="tab-my-bookings"
-              onClick={() => setActiveTab('my-bookings')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                activeTab === 'my-bookings'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              <span>+</span>
+              <span>Recurring Booking</span>
+            </a>
+
+            <a
+              href="/bookings/my-bookings"
+              data-testid="link-my-bookings-page"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-blue-600/20 transition-all"
             >
-              My Bookings
-            </button>
-            {userRole === 'workplace_manager' && (
+              Manage My Bookings
+            </a>
+
+            {/* Navigation Tabs */}
+            <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800">
               <button
                 type="button"
-                data-testid="tab-admin"
-                onClick={() => setActiveTab('admin')}
+                data-testid="tab-schedule"
+                onClick={() => setActiveTab('schedule')}
                 className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  activeTab === 'admin'
+                  activeTab === 'schedule'
                     ? 'bg-blue-600 text-white shadow'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Workplace Admin
+                Schedule Grid
               </button>
-            )}
+              <button
+                type="button"
+                data-testid="tab-my-bookings"
+                onClick={() => setActiveTab('my-bookings')}
+                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                  activeTab === 'my-bookings'
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                My Bookings
+              </button>
+              {userRole === 'workplace_manager' && (
+                <button
+                  type="button"
+                  data-testid="tab-admin"
+                  onClick={() => setActiveTab('admin')}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    activeTab === 'admin'
+                      ? 'bg-blue-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Workplace Admin
+                </button>
+              )}
+            </div>
           </div>
         </header>
 
