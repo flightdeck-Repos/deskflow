@@ -60,7 +60,10 @@ describe('Database Schema & Concurrency Acceptance Tests', () => {
     expect(migrationSql).toContain('CONSTRAINT "chk_recurring_series_status" CHECK ("status" IN (\'confirmed\', \'cancelled\', \'completed\'))');
     expect(migrationSql).toContain('CONSTRAINT "chk_bookings_status" CHECK ("status" IN (\'confirmed\', \'cancelled\', \'completed\'))');
 
-    // Verify required performance and composite conflict indexes
+    // Verify required four-column composite conflict index
+    expect(migrationSql).toContain(
+      'CREATE INDEX "idx_bookings_conflict_window" ON "bookings"("resource_id", "booking_date", "start_time", "end_time")'
+    );
     expect(migrationSql).toContain('CREATE INDEX "idx_bookings_resource_date" ON "bookings"("resource_id", "booking_date", "status")');
     expect(migrationSql).toContain('CREATE INDEX "idx_bookings_user_date" ON "bookings"("user_id", "booking_date")');
     expect(migrationSql).toContain('CREATE INDEX "idx_bookings_floor_id" ON "bookings"("floor_id")');
@@ -137,6 +140,7 @@ describe('Database Schema & Concurrency Acceptance Tests', () => {
         WHERE tablename IN ('bookings', 'recurring_series');
       `);
       const indexNames = resIndexes.rows.map((i: { indexname: string }) => i.indexname);
+      expect(indexNames).toContain('idx_bookings_conflict_window');
       expect(indexNames).toContain('idx_bookings_resource_date');
       expect(indexNames).toContain('idx_bookings_user_date');
       expect(indexNames).toContain('idx_bookings_series_id');
