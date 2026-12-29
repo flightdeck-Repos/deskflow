@@ -1,11 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 
+export type UserRole = 'employee' | 'workplace_manager' | 'workplace_admin';
+
 export interface AuthenticatedUser {
   id: string;
   name: string;
   email: string;
-  role: 'employee' | 'workplace_manager';
+  role: UserRole;
 }
 
 declare global {
@@ -106,14 +108,41 @@ export function authenticateToken(req: Request, res: Response, next: NextFunctio
 
   try {
     const payload = verifyJwtSignature(token);
+    let assignedRole: UserRole = 'employee';
+    if (payload.role === 'workplace_admin') {
+      assignedRole = 'workplace_admin';
+    } else if (payload.role === 'workplace_manager') {
+      assignedRole = 'workplace_manager';
+    }
+
     req.user = {
       id: payload.sub || payload.id || 'usr_default',
       name: payload.name || 'Anonymous User',
       email: payload.email || 'user@example.com',
-      role: payload.role === 'workplace_manager' ? 'workplace_manager' : 'employee'
+      role: assignedRole
     };
     next();
   } catch {
     res.status(401).json({ error: 'Unauthorized: invalid token signature or payload' });
   }
+}
+
+/**
+ * Middleware generator enforcing specific role requirements.
+ * Rejects unauthorized roles with 403 Forbidden.
+ */
+export function requireRoles(...allowedRoles: UserRole[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    if (!allowedRoles.includes(req.user.role)) {
+      res.status(403).json({ error: 'Forbidden: insufficient role privileges' });
+      return;
+    }
+
+    next();
+  };
 }

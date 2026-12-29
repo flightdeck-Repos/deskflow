@@ -5,6 +5,7 @@ import {
   BookingForbiddenError,
   BookingNotFoundError
 } from './booking-service';
+import { deskCancellationListener } from './waitlist-cancellation-listener';
 
 export interface CancelBookingParams {
   bookingId: string;
@@ -40,6 +41,7 @@ export interface CancelSeriesResponse {
  * Validates ownership and cancels an individual booking occurrence.
  * If user is not the owner and not a workplace manager, throws BookingForbiddenError (403).
  * If already cancelled, throws BookingConflictError (409).
+ * Fires desk cancellation domain event to notify top waitlist user within 60s if desk type.
  */
 export async function cancelSingleBooking(
   db: any,
@@ -71,7 +73,7 @@ export async function cancelSingleBooking(
   const cancelledAt = new Date();
   const auditAction = userRole === 'workplace_manager' && booking.user_id !== userId ? 'override' : 'cancel';
 
-  return await db.$transaction(async (tx: any) => {
+  const result = await db.$transaction(async (tx: any) => {
     const updated = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -103,6 +105,23 @@ export async function cancelSingleBooking(
       cancellation_reason: cancellationReason || null
     };
   });
+
+  // Emit desk cancellation event if resource is a desk
+  if (booking.resource_type === 'desk') {
+    try {
+      await deskCancellationListener.handleDeskCancelled({
+        bookingId,
+        deskId: booking.resource_id,
+        bookingDate: booking.booking_date,
+        cancelledBy: userId,
+        cancelledAt
+      });
+    } catch (err) {
+      console.error('Failed to notify waitlisted user on desk cancellation:', err);
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -146,7 +165,9 @@ export async function cancelRecurringSeries(
   const cancelledAt = new Date();
   const auditAction = userRole === 'workplace_manager' && seriesOwnerId !== userId ? 'override' : 'cancel';
 
-  return await db.$transaction(async (tx: any) => {
+  const cancelledBookings: any[] = [];
+
+  const result = await db.$transaction(async (tx: any) => {
     // 1. Update recurring_series status if exists
     if (tx.recurringSeries && typeof tx.recurringSeries.update === 'function') {
       try {
@@ -169,7 +190,7 @@ export async function cancelRecurringSeries(
 
     let cancelledCount = 0;
     for (const b of futureConfirmedBookings) {
-      await tx.booking.update({
+      const updated = await tx.booking.update({
         where: { id: b.id },
         data: {
           status: 'cancelled',
@@ -178,6 +199,8 @@ export async function cancelRecurringSeries(
           cancellation_reason: cancellationReason || 'Series cancellation'
         }
       });
+
+      cancelledBookings.push(updated);
 
       if (tx.bookingAuditLog && typeof tx.bookingAuditLog.create === 'function') {
         await tx.bookingAuditLog.create({
@@ -201,4 +224,23 @@ export async function cancelRecurringSeries(
       cancelled_at: cancelledAt.toISOString()
     };
   });
+
+  // Emit desk cancellation events for any freed desk occurrences
+  for (const b of cancelledBookings) {
+    if (b.resource_type === 'desk') {
+      try {
+        await deskCancellationListener.handleDeskCancelled({
+          bookingId: b.id,
+          deskId: b.resource_id,
+          bookingDate: b.booking_date,
+          cancelledBy: userId,
+          cancelledAt
+        });
+      } catch (err) {
+        console.error('Failed to notify waitlist on series occurrence cancellation:', err);
+      }
+    }
+  }
+
+  return result;
 }

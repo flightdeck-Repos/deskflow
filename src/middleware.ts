@@ -80,12 +80,15 @@ export function isValidSessionToken(token?: string | null): boolean {
 }
 
 /**
- * Middleware authentication guard for dashboard routes including /bookings and /floor-plan.
+ * Middleware authentication guard for dashboard routes including /bookings, /floor-plan, and /admin.
  * Rejects unauthenticated visits with 401 Unauthorized status and redirects to /login.
  */
 export function middleware(req: MiddlewareRequestLike): MiddlewareResponseLike {
   const urlPath = req.url || '';
-  const isDashboardRoute = urlPath.includes('/bookings') || urlPath.includes('/floor-plan');
+  const isDashboardRoute =
+    urlPath.includes('/bookings') ||
+    urlPath.includes('/floor-plan') ||
+    urlPath.includes('/admin');
 
   if (!isDashboardRoute) {
     return {
@@ -122,7 +125,14 @@ export function middleware(req: MiddlewareRequestLike): MiddlewareResponseLike {
 }
 
 export const config = {
-  matcher: ['/bookings/:path*', '/floor-plan/:path*', '/bookings', '/floor-plan']
+  matcher: [
+    '/bookings/:path*',
+    '/floor-plan/:path*',
+    '/admin/:path*',
+    '/bookings',
+    '/floor-plan',
+    '/admin/waitlists'
+  ]
 };
 
 export default middleware;

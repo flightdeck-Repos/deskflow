@@ -34,15 +34,29 @@ export interface AdminBookingItem {
   created_at: string;
 }
 
+export interface BookedDeskCardItem {
+  id: string;
+  desk_id: string;
+  space_label: string;
+  floor_name: string;
+  booking_date: string;
+  start_time: string;
+  end_time: string;
+  status: 'confirmed' | 'booked';
+  waitlist_count: number;
+}
+
 export interface BookingsPageProps {
   initialDate?: string;
   initialFloorId?: string;
   initialSpaces?: SpaceRow[];
   initialMyBookings?: MyBookingItem[];
   initialAdminBookings?: AdminBookingItem[];
+  initialBookedDesks?: BookedDeskCardItem[];
   userRole?: 'employee' | 'workplace_manager';
   authToken?: string | null;
   onApiCancel?: (bookingId: string, reason?: string) => Promise<any>;
+  onApiJoinWaitlist?: (deskId: string, bookingDate: string) => Promise<any>;
 }
 
 export default function BookingsPage({
@@ -51,9 +65,11 @@ export default function BookingsPage({
   initialSpaces,
   initialMyBookings,
   initialAdminBookings,
+  initialBookedDesks,
   userRole = 'employee',
   authToken,
-  onApiCancel
+  onApiCancel,
+  onApiJoinWaitlist
 }: BookingsPageProps) {
   // Session authentication guard
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -67,7 +83,9 @@ export default function BookingsPage({
     return true;
   });
 
-  const [activeTab, setActiveTab] = useState<'schedule' | 'my-bookings' | 'admin'>('schedule');
+  const [activeTab, setActiveTab] = useState<'schedule' | 'my-bookings' | 'admin' | 'booked-desks'>(
+    initialBookedDesks ? 'booked-desks' : 'schedule'
+  );
 
   // Selected date and floor
   const [selectedDate, setSelectedDate] = useState<string>(initialDate);
@@ -87,11 +105,15 @@ export default function BookingsPage({
   // Admin Bookings
   const [adminBookings, setAdminBookings] = useState<AdminBookingItem[]>(initialAdminBookings || []);
 
+  // Booked Desks for Waitlist
+  const [bookedDesks, setBookedDesks] = useState<BookedDeskCardItem[]>(initialBookedDesks || []);
+
   // Cancellation Modal state
   const [pendingCancelId, setPendingCancelId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState<string>('');
   const [isCancelling, setIsCancelling] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   // Request counter to avoid race condition glitches when switching dates rapidly
   const latestDateRequestRef = useRef<number>(0);
@@ -281,6 +303,38 @@ export default function BookingsPage({
     }
   }, [isAuthenticated, activeTab, loadScheduleData, loadMyBookings, loadAdminBookings, selectedDate, selectedFloorId]);
 
+  // Handle Join Waitlist CTA
+  const handleJoinWaitlist = async (deskId: string, bookingDate: string) => {
+    try {
+      setErrorMessage(null);
+      if (onApiJoinWaitlist) {
+        await onApiJoinWaitlist(deskId, bookingDate);
+      } else {
+        const token = getEffectiveToken();
+        const res = await fetch('/api/v1/waitlists', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ desk_id: deskId, booking_date: bookingDate })
+        });
+        if (res.status === 401) {
+          setIsAuthenticated(false);
+          if (typeof window !== 'undefined') window.location.href = '/login?error=401';
+          return;
+        }
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Failed to join waitlist');
+        }
+      }
+      setSuccessMessage('Successfully joined the waitlist for this desk!');
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to join waitlist');
+    }
+  };
+
   // Cancellation prompt triggers
   const promptCancelBooking = (bookingId: string) => {
     setPendingCancelId(bookingId);
@@ -375,6 +429,14 @@ export default function BookingsPage({
 
           <div className="flex items-center gap-3 self-start md:self-auto">
             <a
+              href="/waitlist"
+              data-testid="link-waitlist-dashboard"
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-amber-600/20 transition-all flex items-center gap-2"
+            >
+              <span>My Waitlist</span>
+            </a>
+
+            <a
               href="/bookings/recurring"
               data-testid="link-recurring-booking"
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
@@ -417,6 +479,20 @@ export default function BookingsPage({
               >
                 My Bookings
               </button>
+              {bookedDesks.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="tab-booked-desks"
+                  onClick={() => setActiveTab('booked-desks')}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    activeTab === 'booked-desks'
+                      ? 'bg-blue-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Booked Desks
+                </button>
+              )}
               {userRole === 'workplace_manager' && (
                 <button
                   type="button"
@@ -435,7 +511,24 @@ export default function BookingsPage({
           </div>
         </header>
 
-        {/* Global Error Banner */}
+        {/* Global Success / Error Banners */}
+        {successMessage && (
+          <div
+            role="status"
+            data-testid="calendar-success-banner"
+            className="p-4 bg-emerald-950/80 border border-emerald-700 text-emerald-200 rounded-xl flex items-center justify-between"
+          >
+            <span>{successMessage}</span>
+            <button
+              type="button"
+              onClick={() => setSuccessMessage(null)}
+              className="text-xs uppercase font-bold text-emerald-300 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {errorMessage && (
           <div
             role="alert"
@@ -450,6 +543,39 @@ export default function BookingsPage({
             >
               Dismiss
             </button>
+          </div>
+        )}
+
+        {/* TAB: Booked Desks with Join Waitlist Buttons */}
+        {activeTab === 'booked-desks' && (
+          <div className="space-y-4" data-testid="booked-desks-view">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold text-white">Reserved Desks</h2>
+              <span className="text-xs text-slate-400">
+                Join the first-in, first-out waitlist to be notified when a desk is cancelled.
+              </span>
+            </div>
+
+            <div data-testid="booked-desks-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {bookedDesks.map((d) => (
+                <BookingCard
+                  key={d.id}
+                  id={d.id}
+                  deskId={d.desk_id}
+                  spaceLabel={d.space_label}
+                  resourceType="desk"
+                  floorName={d.floor_name}
+                  bookingDate={d.booking_date}
+                  startTime={d.start_time}
+                  endTime={d.end_time}
+                  status={d.status}
+                  isBooked={true}
+                  canCancel={false}
+                  waitlistCount={d.waitlist_count}
+                  onJoinWaitlistClick={handleJoinWaitlist}
+                />
+              ))}
+            </div>
           </div>
         )}
 
