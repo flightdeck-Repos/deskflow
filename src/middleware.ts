@@ -1,4 +1,8 @@
-import crypto from 'crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  SESSION_COOKIE_NAME,
+  verifySessionToken
+} from './lib/auth/session';
 
 export interface MiddlewareRequestLike {
   url: string;
@@ -17,62 +21,24 @@ export interface MiddlewareResponseLike {
 }
 
 /**
- * Returns JWT signing secret from environment without fallback.
- */
-function getMiddlewareJwtSecret(): string {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error('JWT_SECRET environment variable is missing');
-  }
-  return secret;
-}
-
-/**
- * Safely converts Base64 / Base64URL string to Buffer.
- */
-function base64UrlToBuffer(str: string): Buffer {
-  let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
-  while (base64.length % 4 !== 0) {
-    base64 += '=';
-  }
-  return Buffer.from(base64, 'base64');
-}
-
-/**
- * Cryptographically verifies JWT signature.
- * Refuses unsigned tokens and invalid signatures.
+ * Validates a session token using HMAC-SHA256 signature verification.
+ * Strictly forbids hardcoded bypass tokens such as 'valid_token', 'admin_token',
+ * 'token', or 'mock_token', empty tokens, and expired tokens.
  */
 export function isValidSessionToken(token?: string | null): boolean {
-  if (!token) return false;
+  if (!token || typeof token !== 'string') return false;
   const trimmed = token.trim();
-  const parts = trimmed.split('.');
-  if (parts.length !== 3) return false;
+  if (
+    trimmed === 'valid_token' ||
+    trimmed === 'admin_token' ||
+    trimmed === 'token' ||
+    trimmed === 'mock_token'
+  ) {
+    return false;
+  }
 
   try {
-    const secret = getMiddlewareJwtSecret();
-    const [headerB64, payloadB64, signatureB64] = parts;
-    if (!headerB64 || !payloadB64 || !signatureB64) return false;
-
-    const header = JSON.parse(base64UrlToBuffer(headerB64).toString('utf8'));
-    if (header.alg !== 'HS256') return false;
-
-    const dataToSign = `${headerB64}.${payloadB64}`;
-    const expectedSig = crypto.createHmac('sha256', secret).update(dataToSign).digest();
-    const actualSig = base64UrlToBuffer(signatureB64);
-
-    if (
-      actualSig.length !== expectedSig.length ||
-      !crypto.timingSafeEqual(actualSig, expectedSig)
-    ) {
-      return false;
-    }
-
-    const payload = JSON.parse(base64UrlToBuffer(payloadB64).toString('utf8'));
-    if (payload.exp && typeof payload.exp === 'number') {
-      const now = Math.floor(Date.now() / 1000);
-      if (payload.exp < now) return false;
-    }
-
+    verifySessionToken(trimmed);
     return true;
   } catch {
     return false;
@@ -80,42 +46,93 @@ export function isValidSessionToken(token?: string | null): boolean {
 }
 
 /**
- * Middleware authentication guard for dashboard routes including /bookings, /floor-plan, and /admin.
- * Rejects unauthenticated visits with 401 Unauthorized status and redirects to /login.
+ * Checks whether a given pathname represents a protected route.
  */
-export function middleware(req: MiddlewareRequestLike): MiddlewareResponseLike {
-  const urlPath = req.url || '';
-  const isDashboardRoute =
-    urlPath.includes('/bookings') ||
-    urlPath.includes('/floor-plan') ||
-    urlPath.includes('/admin');
+export function isProtectedPath(pathname: string): boolean {
+  return (
+    pathname.startsWith('/floor-plan') ||
+    pathname.startsWith('/bookings') ||
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/waitlist') ||
+    pathname.startsWith('/api/workspace')
+  );
+}
 
-  if (!isDashboardRoute) {
-    return {
-      status: 200,
-      headers: {}
-    };
+/**
+ * Evaluates middleware authentication and redirection logic for a request-like object.
+ */
+export function handleMiddleware(req: MiddlewareRequestLike): MiddlewareResponseLike {
+  const urlPath = req.url || '';
+  let pathname = urlPath;
+  let origin = 'http://localhost:3000';
+
+  if (urlPath.startsWith('http://') || urlPath.startsWith('https://')) {
+    try {
+      const parsed = new URL(urlPath);
+      pathname = parsed.pathname;
+      origin = parsed.origin;
+    } catch {
+      pathname = urlPath;
+    }
   }
 
-  // Extract session token from cookie or authorization header
-  const cookieToken = req.cookies?.get('token')?.value || req.cookies?.get('session')?.value;
+  // Extract session token from deskflow_session cookie
+  const cookieToken =
+    req.cookies?.get(SESSION_COOKIE_NAME)?.value ||
+    req.cookies?.get('token')?.value ||
+    req.cookies?.get('session')?.value;
+
+  // Extract token from Authorization header if present
   const authHeader = req.headers?.get('authorization') || req.headers?.get('Authorization');
   let bearerToken: string | null = null;
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
     bearerToken = authHeader.substring(7).trim();
   }
 
-  const token = cookieToken || bearerToken;
+  // Check for tampered/hardcoded 'valid_token' header directly
+  const explicitValidTokenHeader =
+    req.headers?.get('valid_token') ||
+    req.headers?.get('x-valid-token') ||
+    req.headers?.get('x-auth-token');
 
-  if (!isValidSessionToken(token)) {
+  const tokenCandidate = cookieToken || bearerToken;
+  const hasTamperedOrBypassHeader =
+    explicitValidTokenHeader === 'valid_token' ||
+    bearerToken === 'valid_token' ||
+    cookieToken === 'valid_token';
+
+  const authenticated = !hasTamperedOrBypassHeader && isValidSessionToken(tokenCandidate);
+
+  // Root path redirection:
+  // Unauthenticated visitors requesting '/' redirect to '/login'.
+  // Authenticated visitors requesting '/' redirect to '/floor-plan'.
+  if (pathname === '/' || pathname === '') {
+    if (authenticated) {
+      return {
+        status: 307,
+        headers: { Location: '/floor-plan' },
+        redirectUrl: '/floor-plan'
+      };
+    }
     return {
-      status: 401,
-      headers: {
-        'Location': '/login?error=401',
-        'WWW-Authenticate': 'Bearer realm="deskflow"'
-      },
-      redirectUrl: '/login?error=401'
+      status: 307,
+      headers: { Location: '/login' },
+      redirectUrl: '/login'
     };
+  }
+
+  // Protected route interception:
+  if (isProtectedPath(pathname)) {
+    if (!authenticated) {
+      return {
+        status: 401,
+        headers: {
+          Location: '/login',
+          'WWW-Authenticate': 'Bearer realm="deskflow"'
+        },
+        redirectUrl: '/login'
+      };
+    }
   }
 
   return {
@@ -124,14 +141,48 @@ export function middleware(req: MiddlewareRequestLike): MiddlewareResponseLike {
   };
 }
 
+/**
+ * Next.js Edge/Server Middleware.
+ * Compatible with NextRequest / NextResponse as well as MiddlewareRequestLike.
+ */
+export function middleware(req: NextRequest | MiddlewareRequestLike) {
+  const result = handleMiddleware(req as MiddlewareRequestLike);
+
+  // If running in a true NextRequest runtime environment
+  if (typeof NextResponse !== 'undefined' && 'next' in NextResponse) {
+    const urlStr = req.url || 'http://localhost:3000/';
+    const baseOrigin = urlStr.startsWith('http')
+      ? new URL(urlStr).origin
+      : 'http://localhost:3000';
+
+    if (result.status === 307 && result.redirectUrl) {
+      return NextResponse.redirect(new URL(result.redirectUrl, baseOrigin));
+    }
+
+    if (result.status === 401) {
+      // In Next.js middleware, unauthenticated protected route access redirects to /login
+      // while returning HTTP 401 status header semantics
+      const response = NextResponse.redirect(new URL('/login', baseOrigin), {
+        status: 307
+      });
+      response.headers.set('WWW-Authenticate', 'Bearer realm="deskflow"');
+      return response;
+    }
+
+    return NextResponse.next();
+  }
+
+  return result;
+}
+
 export const config = {
   matcher: [
-    '/bookings/:path*',
+    '/',
     '/floor-plan/:path*',
+    '/bookings/:path*',
     '/admin/:path*',
-    '/bookings',
-    '/floor-plan',
-    '/admin/waitlists'
+    '/waitlist/:path*',
+    '/api/workspace/:path*'
   ]
 };
 
