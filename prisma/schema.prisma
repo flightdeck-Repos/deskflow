@@ -24,6 +24,14 @@ enum AuditAction {
   override
 }
 
+enum WaitlistStatus {
+  waiting
+  notified
+  claimed
+  expired
+  cancelled
+}
+
 model Floor {
   id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   building_name String        @db.VarChar(120)
@@ -41,17 +49,18 @@ model Floor {
 }
 
 model Desk {
-  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  floor_id   String   @db.Uuid
-  code       String   @db.VarChar(50)
-  x_pos      Decimal  @db.Decimal(10, 2)
-  y_pos      Decimal  @db.Decimal(10, 2)
-  width      Decimal  @db.Decimal(10, 2)
-  height     Decimal  @db.Decimal(10, 2)
-  is_active  Boolean  @default(true)
-  created_at DateTime @default(now()) @db.Timestamptz(6)
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  floor_id        String            @db.Uuid
+  code            String            @db.VarChar(50)
+  x_pos           Decimal           @db.Decimal(10, 2)
+  y_pos           Decimal           @db.Decimal(10, 2)
+  width           Decimal           @db.Decimal(10, 2)
+  height          Decimal           @db.Decimal(10, 2)
+  is_active       Boolean           @default(true)
+  created_at      DateTime          @default(now()) @db.Timestamptz(6)
 
-  floor      Floor    @relation(fields: [floor_id], references: [id], onDelete: Cascade)
+  floor           Floor             @relation(fields: [floor_id], references: [id], onDelete: Cascade)
+  waitlist_entries WaitlistEntry[]
 
   @@unique([floor_id, code])
   @@index([floor_id], name: "idx_desks_floor_id")
@@ -140,4 +149,35 @@ model BookingAuditLog {
 
   @@index([booking_id], name: "idx_booking_audit_logs_booking_id")
   @@map("booking_audit_logs")
+}
+
+model WaitlistEntry {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  desk_id         String         @db.Uuid
+  user_id         String         @db.VarChar(120)
+  booking_date    DateTime       @db.Date
+  status          WaitlistStatus @default(waiting)
+  notified_at     DateTime?      @db.Timestamptz(6)
+  hold_expires_at DateTime?      @db.Timestamptz(6)
+  claimed_at      DateTime?      @db.Timestamptz(6)
+  cancelled_at    DateTime?      @db.Timestamptz(6)
+  cancelled_by    String?        @db.VarChar(120)
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime       @default(now()) @db.Timestamptz(6)
+
+  desk            Desk           @relation(fields: [desk_id], references: [id], onDelete: Cascade)
+
+  @@index([desk_id, booking_date, status, created_at], name: "idx_waitlist_desk_date_status")
+  @@index([user_id, status], name: "idx_waitlist_user_status")
+  @@index([status, hold_expires_at], name: "idx_waitlist_expiry")
+  @@map("waitlist_entries")
+}
+
+model WaitlistSettings {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hold_duration_minutes Int      @default(15)
+  updated_at            DateTime @default(now()) @db.Timestamptz(6)
+  updated_by            String?  @db.VarChar(120)
+
+  @@map("waitlist_settings")
 }

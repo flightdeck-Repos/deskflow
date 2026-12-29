@@ -11,3 +11,14 @@ export function getInitialMigrationSql(): string {
   );
   return fs.readFileSync(migrationPath, 'utf-8');
 }
+
+/**
+ * Loads the waitlist schema migration SQL string.
+ */
+export function getWaitlistMigrationSql(): string {
+  const migrationPath = path.join(
+    __dirname,
+    '../../../prisma/migrations/20260401000000_create_waitlist_schema/migration.sql'
+  );
+  return fs.readFileSync(migrationPath, 'utf-8');
+}
