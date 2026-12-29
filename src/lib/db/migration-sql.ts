@@ -22,3 +22,11 @@ export function getWaitlistMigrationSql(): string {
   );
   return fs.readFileSync(migrationPath, 'utf-8');
 }
+
+/**
+ * Loads the core DeskFlow users, floors, desks, and rooms schema SQL string.
+ */
+export function getCoreSchemaSql(): string {
+  const schemaPath = path.join(__dirname, 'schema.sql');
+  return fs.readFileSync(schemaPath, 'utf-8');
+}
